@@ -203,11 +203,21 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-title">Block a Date</div>
+        <div class="admin-card-title">Block Dates</div>
+        <p style="font-size:13px;color:rgba(255,255,255,0.4);margin-bottom:16px;">Select one or more dates to block. Hold <strong style="color:rgba(255,255,255,0.6);">Ctrl</strong> (Windows) or <strong style="color:rgba(255,255,255,0.6);">Cmd</strong> (Mac) to select multiple dates.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div class="form-group">
+            <label class="field-label">Start Date</label>
+            <input type="date" class="date-input" id="blockStartDate" style="width:100%;">
+          </div>
+          <div class="form-group">
+            <label class="field-label">End Date (optional — for blocking a range)</label>
+            <input type="date" class="date-input" id="blockEndDate" style="width:100%;">
+          </div>
+        </div>
         <div class="date-add-row">
-          <input type="date" class="date-input" id="newDateInput">
-          <input type="text" class="note-input" id="newNoteInput" placeholder="Optional note (e.g. Wedding booked)">
-          <button class="add-btn" onclick="addBlockedDate()">Block Date</button>
+          <input type="text" class="note-input" id="newNoteInput" placeholder="Optional note (e.g. Wedding booked, Vacation)">
+          <button class="add-btn" onclick="addBlockedDate()">Block Date(s)</button>
         </div>
         <div class="status-msg" id="addStatus"></div>
       </div>
@@ -400,19 +410,50 @@ function getBlockedDateNotes() { try { return JSON.parse(localStorage.getItem("m
 function saveBlockedDates(dates, notes) { localStorage.setItem("mmv_blocked_dates", JSON.stringify(dates)); localStorage.setItem("mmv_blocked_notes", JSON.stringify(notes)); }
 
 function addBlockedDate() {
-  const dateVal = document.getElementById("newDateInput").value;
+  const startVal = document.getElementById("blockStartDate").value;
+  const endVal = document.getElementById("blockEndDate").value;
   const noteVal = document.getElementById("newNoteInput").value;
   const statusEl = document.getElementById("addStatus");
-  if (!dateVal) { showStatus(statusEl, "Please select a date.", "error"); return; }
+
+  if (!startVal) { showStatus(statusEl, "Please select at least a start date.", "error"); return; }
+
   const dates = getBlockedDates();
   const notes = getBlockedDateNotes();
-  if (dates.includes(dateVal)) { showStatus(statusEl, "This date is already blocked.", "error"); return; }
-  dates.push(dateVal); dates.sort();
-  if (noteVal) notes[dateVal] = noteVal;
+
+  // Build list of dates to add
+  let datesToAdd = [];
+  if (endVal && endVal >= startVal) {
+    // Range mode
+    let current = new Date(startVal + "T12:00:00");
+    const end = new Date(endVal + "T12:00:00");
+    while (current <= end) {
+      datesToAdd.push(current.toISOString().split("T")[0]);
+      current.setDate(current.getDate() + 1);
+    }
+  } else {
+    // Single date mode
+    datesToAdd = [startVal];
+  }
+
+  let added = 0;
+  let skipped = 0;
+  datesToAdd.forEach(d => {
+    if (dates.includes(d)) { skipped++; return; }
+    dates.push(d);
+    if (noteVal) notes[d] = noteVal;
+    added++;
+  });
+
+  dates.sort();
   saveBlockedDates(dates, notes);
-  document.getElementById("newDateInput").value = "";
+
+  document.getElementById("blockStartDate").value = "";
+  document.getElementById("blockEndDate").value = "";
   document.getElementById("newNoteInput").value = "";
-  showStatus(statusEl, "Date blocked successfully!", "success");
+
+  let msg = `${added} date${added !== 1 ? "s" : ""} blocked successfully!`;
+  if (skipped > 0) msg += ` (${skipped} already blocked, skipped)`;
+  showStatus(statusEl, msg, "success");
   renderBlockedDates(); updateStats();
 }
 
@@ -453,7 +494,11 @@ function showStatus(el, msg, type) {
   setTimeout(() => { el.style.display = "none"; }, 4000);
 }
 
-document.getElementById("newDateInput").setAttribute("min", todayStr);
+document.getElementById("blockStartDate").setAttribute("min", todayStr);
+document.getElementById("blockEndDate").setAttribute("min", todayStr);
+document.getElementById("blockStartDate").addEventListener("change", function() {
+  document.getElementById("blockEndDate").setAttribute("min", this.value || todayStr);
+});
 
 // ── INVOICE ──
 const PRODUCTS = [
