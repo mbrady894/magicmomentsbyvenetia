@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin Panel | Magic Moments by Venetia</title>
+<meta name="robots" content="noindex, nofollow">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
@@ -115,6 +116,9 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
 .total-value { font-size: 15px; color: #c9a84c; font-weight: 600; }
 .total-value.grand { font-size: 22px; color: #c9a84c; }
 .deposit-note { font-size: 11px; color: rgba(255,255,255,0.3); margin-top: 2px; }
+.tax-settings { display: grid; grid-template-columns: 1.4fr 140px 1fr; gap: 16px; align-items: end; margin-bottom: 20px; }
+.check-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: rgba(255,255,255,0.7); cursor: pointer; padding: 11px 0; }
+.check-label input, .li-tax { width: 16px; height: 16px; accent-color: #c9a84c; cursor: pointer; }
 .invoice-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 
 /* PRINT */
@@ -228,6 +232,28 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
           <div class="empty-state">No dates blocked yet.</div>
         </div>
       </div>
+
+      <div class="admin-card">
+        <div class="admin-card-title">Website Sync</div>
+        <p style="font-size:13px;color:rgba(255,255,255,0.5);margin-bottom:16px;line-height:1.6;">
+          Blocked dates are published to the website so customers can't request them.
+          Only the dates are published &mdash; your notes stay private on this device.
+          <span id="publishState" style="display:block;margin-top:6px;color:rgba(255,255,255,0.7);"></span>
+        </p>
+        <div id="tokenSetup">
+          <label class="field-label">GitHub access token (one-time setup on this device)</label>
+          <div class="date-add-row">
+            <input type="password" class="note-input" id="ghTokenInput" placeholder="github_pat_..." autocomplete="off">
+            <button class="add-btn" onclick="saveGhToken()">Save Token</button>
+          </div>
+        </div>
+        <div class="invoice-actions">
+          <button class="add-btn" onclick="publishBlockedDates()">Publish to Website</button>
+          <button class="rose-btn" onclick="downloadBlockedDates()">Download File Instead</button>
+          <button class="logout-btn" id="forgetTokenBtn" onclick="forgetGhToken()" style="display:none;">Remove token from this device</button>
+        </div>
+        <div class="status-msg" id="publishStatus"></div>
+      </div>
     </div>
   </div>
 
@@ -321,12 +347,13 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
         <table class="line-items-table" id="lineItemsTable">
           <thead>
             <tr>
-              <th style="width:36%">Product / Service</th>
+              <th style="width:34%">Product / Service</th>
               <th style="width:10%">Qty</th>
-              <th style="width:16%">Unit Price</th>
-              <th style="width:16%">Deposit</th>
-              <th style="width:14%">Line Total</th>
-              <th style="width:8%"></th>
+              <th style="width:15%">Unit Price</th>
+              <th style="width:15%">Deposit</th>
+              <th style="width:6%" title="Charge sales tax on this line">Tax</th>
+              <th style="width:13%">Line Total</th>
+              <th style="width:7%"></th>
             </tr>
           </thead>
           <tbody id="lineItemsBody"></tbody>
@@ -337,10 +364,44 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
       <!-- Totals & Notes -->
       <div class="admin-card">
         <div class="admin-card-title">Summary</div>
+        <div class="tax-settings">
+          <div class="form-group">
+            <label class="field-label">Event County (where client receives it)</label>
+            <select class="field-select" id="inv-tax-county" onchange="onTaxCountyChange()"></select>
+          </div>
+          <div class="form-group">
+            <label class="field-label">Sales Tax Rate (%)</label>
+            <input type="number" class="field-input" id="inv-tax-rate" min="0" max="20" step="0.01" oninput="onTaxRateEdited()">
+          </div>
+          <div class="deposit-note" id="inv-tax-rate-src" style="padding-bottom:12px;"></div>
+        </div>
+        <div class="tax-settings" style="grid-template-columns: 1fr 1fr 1fr;">
+          <label class="check-label"><input type="checkbox" id="inv-tax-exempt" onchange="onTaxExemptChange()"> Tax-exempt client</label>
+          <div class="form-group" id="inv-exempt-reason-wrap" style="display:none;">
+            <label class="field-label">Exemption Type</label>
+            <select class="field-select" id="inv-exempt-reason" onchange="recalculate()">
+              <option value="Wyoming government / public school">WY government / public school</option>
+              <option value="Federal government">Federal government</option>
+              <option value="Religious / charitable organization">Religious / charitable org (DOR letter)</option>
+            </select>
+          </div>
+          <div class="form-group" id="inv-exempt-wrap" style="display:none;">
+            <label class="field-label">Exemption Certificate #</label>
+            <input type="text" class="field-input" id="inv-exempt-cert" placeholder="From client's exemption certificate" oninput="recalculate()">
+          </div>
+        </div>
+        <div class="status-msg error" id="inv-exempt-warn" style="margin:-8px 0 16px;">Get a signed Streamlined Sales Tax exemption certificate from this client and keep it on file (WY Rule Ch. 2 &sect;7). Without one, the tax is owed by you. Out-of-state schools and governments are <strong>not</strong> exempt in Wyoming.</div>
         <div class="totals-section">
           <div class="total-row">
             <span class="total-label">Subtotal (services)</span>
             <span class="total-value" id="tot-subtotal">$0.00</span>
+          </div>
+          <div class="total-row">
+            <div>
+              <div class="total-label" id="tot-tax-label">Sales Tax (6.00%)</div>
+              <div class="deposit-note" id="tot-tax-note">On taxable services only &mdash; deposits are not taxed</div>
+            </div>
+            <span class="total-value" id="tot-tax">$0.00</span>
           </div>
           <div class="total-row">
             <div>
@@ -372,18 +433,43 @@ input[type="date"].field-input { max-width: 100%; min-width: 0; }
 
 <script>
 // ── AUTH ──
-const PASSWORD = "Balloonmagic22!";
+// Only a salted PBKDF2-SHA256 hash of the admin password is stored here, never the password.
+// To set or change the password, run:  python3 set_admin_password.py   (in this folder)
+// Note: this is a static site, so this login only keeps casual visitors out of the admin screen.
+// Use a long, unique passphrase that you don't use anywhere else.
+const ADMIN_PASSWORD_HASH = { salt: "GJDWYNAzn6LybBYYN1g5eg==", iterations: 310000, hash: "tf6NX1pl+5hlahnldiVCXOvM9amXmRPOIjQLoFLEPqw=" }; // set by set_admin_password.py
 
-function login() {
-  if (document.getElementById("passwordInput").value === PASSWORD) {
+async function hashPassword(password, saltB64, iterations) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const salt = Uint8Array.from(atob(saltB64), c => c.charCodeAt(0));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+async function login() {
+  const errEl = document.getElementById("loginError");
+  const input = document.getElementById("passwordInput");
+  if (!ADMIN_PASSWORD_HASH) {
+    errEl.textContent = "Admin password has not been set up yet.";
+    errEl.style.display = "block";
+    return;
+  }
+  const h = await hashPassword(input.value, ADMIN_PASSWORD_HASH.salt, ADMIN_PASSWORD_HASH.iterations);
+  if (h === ADMIN_PASSWORD_HASH.hash) {
+    errEl.style.display = "none";
+    input.value = "";
     document.getElementById("loginScreen").style.display = "none";
     document.getElementById("adminPanel").style.display = "block";
     renderBlockedDates();
     updateStats();
     initInvoice();
+    initPublishing();
+    syncPublishedDates();
   } else {
-    document.getElementById("loginError").style.display = "block";
-    document.getElementById("passwordInput").value = "";
+    errEl.textContent = "Incorrect password. Please try again.";
+    errEl.style.display = "block";
+    input.value = "";
   }
 }
 
@@ -437,15 +523,18 @@ function addBlockedDate() {
 
   let added = 0;
   let skipped = 0;
+  const removed = getRemovedDates();
   datesToAdd.forEach(d => {
     if (dates.includes(d)) { skipped++; return; }
     dates.push(d);
+    if (removed.includes(d)) removed.splice(removed.indexOf(d), 1);
     if (noteVal) notes[d] = noteVal;
     added++;
   });
 
   dates.sort();
   saveBlockedDates(dates, notes);
+  localStorage.setItem("mmv_removed_dates", JSON.stringify(removed));
 
   document.getElementById("blockStartDate").value = "";
   document.getElementById("blockEndDate").value = "";
@@ -455,6 +544,7 @@ function addBlockedDate() {
   if (skipped > 0) msg += ` (${skipped} already blocked, skipped)`;
   showStatus(statusEl, msg, "success");
   renderBlockedDates(); updateStats();
+  if (added > 0) autoPublish();
 }
 
 function removeBlockedDate(date) {
@@ -462,7 +552,94 @@ function removeBlockedDate(date) {
   const notes = getBlockedDateNotes();
   delete notes[date];
   saveBlockedDates(dates, notes);
+  // Remember removals so a later sync doesn't bring the date back from the published file.
+  const removed = getRemovedDates(); if (!removed.includes(date)) removed.push(date);
+  localStorage.setItem("mmv_removed_dates", JSON.stringify(removed));
   renderBlockedDates(); updateStats();
+  autoPublish();
+}
+
+// ── WEBSITE SYNC (blocked-dates.json in the GitHub repo, read by index.html) ──
+const GH_REPO = "mbrady894/magicmomentsbyvenetia";
+const GH_FILE = "blocked-dates.json";
+const GH_API = `https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}`;
+
+function getRemovedDates() { try { return JSON.parse(localStorage.getItem("mmv_removed_dates") || "[]"); } catch(e) { return []; } }
+function getGhToken() { return localStorage.getItem("mmv_gh_token") || ""; }
+
+function initPublishing() {
+  const has = !!getGhToken();
+  document.getElementById("tokenSetup").style.display = has ? "none" : "block";
+  document.getElementById("forgetTokenBtn").style.display = has ? "inline-block" : "none";
+  const last = localStorage.getItem("mmv_last_published");
+  document.getElementById("publishState").textContent = last
+    ? "Last published: " + new Date(last).toLocaleString()
+    : "Not published from this device yet.";
+}
+function saveGhToken() {
+  const v = document.getElementById("ghTokenInput").value.trim();
+  if (!v) return;
+  localStorage.setItem("mmv_gh_token", v);
+  document.getElementById("ghTokenInput").value = "";
+  initPublishing();
+  publishBlockedDates();
+}
+function forgetGhToken() {
+  localStorage.removeItem("mmv_gh_token");
+  initPublishing();
+}
+
+// Pull dates already on the website (e.g. published from another device) into this device's list.
+async function syncPublishedDates() {
+  try {
+    const res = await fetch(GH_FILE + "?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const removed = getRemovedDates();
+    const dates = getBlockedDates();
+    let changed = false;
+    (data.dates || []).forEach(d => { if (!dates.includes(d) && !removed.includes(d)) { dates.push(d); changed = true; } });
+    if (changed) { dates.sort(); saveBlockedDates(dates, getBlockedDateNotes()); renderBlockedDates(); updateStats(); }
+  } catch (e) { /* offline or file not published yet */ }
+}
+
+function publicPayload() {
+  const upcoming = getBlockedDates().filter(d => d >= todayStr).sort();
+  return JSON.stringify({ updated: new Date().toISOString(), dates: upcoming }, null, 2) + "\n";
+}
+
+function autoPublish() { if (getGhToken()) publishBlockedDates(); }
+
+async function publishBlockedDates() {
+  const statusEl = document.getElementById("publishStatus");
+  const token = getGhToken();
+  if (!token) { showStatus(statusEl, "Add a GitHub token first, or use Download File Instead.", "error"); return; }
+  const headers = { "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json" };
+  try {
+    let sha;
+    const cur = await fetch(GH_API + "?t=" + Date.now(), { headers, cache: "no-store" });
+    if (cur.ok) sha = (await cur.json()).sha;
+    else if (cur.status !== 404) throw new Error("GitHub said " + cur.status + (cur.status === 401 ? " (token invalid or expired)" : ""));
+    const body = { message: "Update blocked dates", content: btoa(publicPayload()) };
+    if (sha) body.sha = sha;
+    const put = await fetch(GH_API, { method: "PUT", headers, body: JSON.stringify(body) });
+    if (!put.ok) throw new Error("GitHub said " + put.status + (put.status === 403 || put.status === 404 ? " (token needs Contents: Read and write on this repo)" : ""));
+    localStorage.setItem("mmv_last_published", new Date().toISOString());
+    initPublishing();
+    showStatus(statusEl, "Published! The website updates within about a minute.", "success");
+  } catch (e) {
+    showStatus(statusEl, "Couldn't publish: " + e.message, "error");
+  }
+}
+
+function downloadBlockedDates() {
+  const blob = new Blob([publicPayload()], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = GH_FILE;
+  a.click();
+  showStatus(document.getElementById("publishStatus"),
+    "Downloaded. Upload blocked-dates.json to the GitHub repo (Add file → Upload files) to publish it.", "success");
 }
 
 function renderBlockedDates() {
@@ -501,27 +678,120 @@ document.getElementById("blockStartDate").addEventListener("change", function() 
 });
 
 // ── INVOICE ──
+// taxable: default for the line's Tax checkbox (see the SALES TAX notes below).
+// Travel Fee is a separately stated delivery charge → not taxable. Setup labor is taxable.
 const PRODUCTS = [
-  { name:"Small Garland (~5 ft)",          price:85,   deposit:0   },
-  { name:"Medium Garland (~10 ft)",         price:150,  deposit:0   },
-  { name:"Big Garland (~15 ft)",            price:180,  deposit:0   },
-  { name:"Chiara Garland (incl. wall)",     price:250,  deposit:0   },
-  { name:"Full Round Arch",                 price:275,  deposit:100 },
-  { name:"Full Square Arch",                price:275,  deposit:100 },
-  { name:"Balloon Columns",                 price:75,   deposit:20  },
-  { name:"Balloon Wall",                    price:450,  deposit:100 },
-  { name:"Balloon Bouquet - Small",         price:30,   deposit:0   },
-  { name:"Balloon Bouquet - Large",         price:75,   deposit:0   },
-  { name:"Table Setup",                     price:0,    deposit:0   },
-  { name:"Custom Package",                  price:0,    deposit:0   },
-  { name:"Travel Fee",                      price:0,    deposit:0   },
-  { name:"Other",                           price:0,    deposit:0   },
+  { name:"Small Garland (~5 ft)",          price:85,   deposit:0,   taxable:true  },
+  { name:"Medium Garland (~10 ft)",         price:150,  deposit:0,   taxable:true  },
+  { name:"Big Garland (~15 ft)",            price:180,  deposit:0,   taxable:true  },
+  { name:"Chiara Garland (incl. wall)",     price:250,  deposit:0,   taxable:true  },
+  { name:"Full Round Arch",                 price:275,  deposit:100, taxable:true  },
+  { name:"Full Square Arch",                price:275,  deposit:100, taxable:true  },
+  { name:"Balloon Columns",                 price:75,   deposit:20,  taxable:true  },
+  { name:"Balloon Wall",                    price:450,  deposit:100, taxable:true  },
+  { name:"Balloon Bouquet - Small",         price:30,   deposit:0,   taxable:true  },
+  { name:"Balloon Bouquet - Large",         price:75,   deposit:0,   taxable:true  },
+  { name:"Table Setup",                     price:0,    deposit:0,   taxable:true  },
+  { name:"Custom Package",                  price:0,    deposit:0,   taxable:true  },
+  { name:"Travel Fee",                      price:0,    deposit:0,   taxable:false },
+  { name:"Other",                           price:0,    deposit:0,   taxable:true  },
 ];
 
 let lineItemCount = 0;
 
+// ── SALES TAX (Wyoming) ──
+// How Wyoming taxes this business (W.S. 39-15-101, -103, -105, -107; DOR Rules Ch. 2):
+//  • Balloon decor sold to the client = sale of tangible personal property → taxable.
+//  • Arch / wall frame rentals = "gross rental" of tangible personal property → taxable.
+//  • Setup / installation charges are part of the taxable "sales price" (39-15-101(a)(viii)(A)(V)).
+//  • Delivery / travel charges are NOT taxable when listed as their own line
+//    (intrastate transportation exemption 39-15-105(a)(viii)(A)(II); Rule Ch. 2 §5(i)).
+//    Non-taxable charges must be separately stated or the whole invoice is taxable (Rule Ch. 2 §7(a)).
+//  • Refundable security deposits are not part of the price while refundable.
+//  • Tax rate = county where the client receives the goods/service (the event venue), at the rate in
+//    effect on the invoice (sale) date. Tax must be shown separately on the invoice (39-15-107(b)).
+//
+// Combined state + local sales/use rates from the WY Dept. of Revenue rate charts
+// (excise-tax-div.wyo.gov → Sales/Use Tax Rate Charts). Rates change on the 1st of a quarter:
+// when DOR posts a new chart, add a new entry at the end of TAX_RATE_TABLE.
+const TAX_RATE_TABLE = [
+  { effective: "2026-10-01", rates: {
+    "Albany": 6, "Big Horn": 5, "Campbell": 5, "Carbon": 6, "Converse": 5, "Crook": 5,
+    "Fremont": 5, "Goshen": 5.25, "Hot Springs": 6, "Johnson": 5, "Laramie": 5, "Lincoln": 5,
+    "Natrona": 5, "Niobrara": 6, "Park": 4, "Platte": 6, "Sheridan": 6, "Sublette": 4,
+    "Sweetwater": 6, "Teton": 7, "Teton Village Resort District": 9, "Grand Targhee Resort District": 9,
+    "Uinta": 5, "Washakie": 5, "Weston": 5 } },
+  { effective: "2027-01-01", rates: {
+    "Albany": 6, "Big Horn": 5, "Campbell": 5, "Carbon": 6, "Converse": 5, "Crook": 6,
+    "Fremont": 5.75, "Goshen": 5.25, "Hot Springs": 6, "Johnson": 5, "Laramie": 6, "Lincoln": 5,
+    "Natrona": 5, "Niobrara": 6, "Park": 4, "Platte": 6, "Sheridan": 6, "Sublette": 4,
+    "Sweetwater": 6, "Teton": 7, "Teton Village Resort District": 9, "Grand Targhee Resort District": 10,
+    "Uinta": 5, "Washakie": 5, "Weston": 5 } },
+];
+const HOME_COUNTY = "Sweetwater";
+let taxRateIsCustom = false;
+
+function rateTableFor(dateStr) {
+  let chosen = TAX_RATE_TABLE[0];
+  TAX_RATE_TABLE.forEach(t => { if (!dateStr || t.effective <= dateStr) chosen = t; });
+  return chosen;
+}
+function getTaxCounty() { return document.getElementById("inv-tax-county").value; }
+function getTaxRate() {
+  const v = parseFloat(document.getElementById("inv-tax-rate").value);
+  return isNaN(v) || v < 0 ? 0 : v;
+}
+function isTaxExempt() { return document.getElementById("inv-tax-exempt").checked; }
+const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+function applyCountyRate() {
+  const county = getTaxCounty();
+  const table = rateTableFor(document.getElementById("inv-date").value || todayStr);
+  const src = document.getElementById("inv-tax-rate-src");
+  if (county && table.rates[county] !== undefined) {
+    document.getElementById("inv-tax-rate").value = table.rates[county].toFixed(2);
+    taxRateIsCustom = false;
+    const newest = TAX_RATE_TABLE[TAX_RATE_TABLE.length - 1].effective;
+    src.innerHTML = `${county} rate from WY DOR chart effective ${table.effective}` +
+      (newest < todayStr && monthsBetween(newest, todayStr) >= 3 ? `<br><span style="color:#e09090;">Rate table may be out of date — check the latest DOR chart.</span>` : "");
+  }
+  recalculate();
+}
+function monthsBetween(a, b) {
+  const [ay, am] = a.split("-").map(Number), [by, bm] = b.split("-").map(Number);
+  return (by - ay) * 12 + (bm - am);
+}
+function onTaxCountyChange() {
+  localStorage.setItem("mmv_tax_county", getTaxCounty());
+  applyCountyRate();
+}
+function onTaxRateEdited() {
+  taxRateIsCustom = true;
+  document.getElementById("inv-tax-rate-src").textContent = "Custom rate (overrides the county rate)";
+  recalculate();
+}
+function onTaxExemptChange() {
+  const on = isTaxExempt();
+  document.getElementById("inv-exempt-wrap").style.display = on ? "flex" : "none";
+  document.getElementById("inv-exempt-reason-wrap").style.display = on ? "flex" : "none";
+  recalculate();
+}
+
+function initTaxSettings() {
+  const sel = document.getElementById("inv-tax-county");
+  if (!sel.options.length) {
+    const counties = Object.keys(TAX_RATE_TABLE[TAX_RATE_TABLE.length - 1].rates);
+    sel.innerHTML = counties.map(c => `<option value="${c}">${c}${c.includes("District") ? "" : " County"}</option>`).join("");
+    document.getElementById("inv-date").addEventListener("change", () => { if (!taxRateIsCustom) applyCountyRate(); });
+  }
+  const saved = localStorage.getItem("mmv_tax_county");
+  sel.value = saved && [...sel.options].some(o => o.value === saved) ? saved : HOME_COUNTY;
+  applyCountyRate();
+}
+
 function initInvoice() {
   document.getElementById("inv-date").value = todayStr;
+  initTaxSettings();
   const num = parseInt(localStorage.getItem("mmv_inv_counter") || "0") + 1;
   document.getElementById("inv-number").value = "MMV-" + String(num).padStart(3, "0");
   if (document.getElementById("lineItemsBody").children.length === 0) addLineItem();
@@ -535,7 +805,7 @@ function addLineItem() {
   row.id = "li-row-" + id;
 
   const productOpts = `<option value="">Select service...</option>` +
-    PRODUCTS.map(p => `<option value="${p.name}" data-price="${p.price}" data-deposit="${p.deposit}">${p.name}${p.price ? " ($" + p.price + ")" : ""}</option>`).join("");
+    PRODUCTS.map(p => `<option value="${p.name}" data-price="${p.price}" data-deposit="${p.deposit}" data-taxable="${p.taxable}">${p.name}${p.price ? " ($" + p.price + ")" : ""}</option>`).join("");
 
   const qtyOpts = Array.from({length:20}, (_,i) => `<option value="${i+1}">${i+1}</option>`).join("");
 
@@ -544,6 +814,7 @@ function addLineItem() {
     <td><select class="li-select" id="li-qty-${id}" onchange="recalculate()" style="width:60px;">${qtyOpts}</select></td>
     <td><input type="number" class="li-input" id="li-price-${id}" placeholder="0.00" min="0" step="0.01" oninput="recalculate()" style="width:85px;"></td>
     <td><input type="number" class="li-input" id="li-dep-${id}" placeholder="0.00" min="0" step="0.01" oninput="recalculate()" style="width:85px;"></td>
+    <td style="text-align:center;"><input type="checkbox" class="li-tax" id="li-tax-${id}" checked onchange="recalculate()" title="Charge sales tax on this line"></td>
     <td class="li-price" id="li-tot-${id}">$0.00</td>
     <td><button class="li-remove" onclick="removeLineItem(${id})">✕</button></td>`;
 
@@ -557,6 +828,7 @@ function onProductChange(id) {
   const dep = parseFloat(opt.getAttribute("data-deposit")) || 0;
   document.getElementById("li-price-" + id).value = price > 0 ? price.toFixed(2) : "";
   document.getElementById("li-dep-" + id).value = dep > 0 ? dep.toFixed(2) : "";
+  document.getElementById("li-tax-" + id).checked = opt.getAttribute("data-taxable") !== "false";
   recalculate();
 }
 
@@ -566,7 +838,7 @@ function removeLineItem(id) {
 }
 
 function recalculate() {
-  let subtotal = 0, totalDep = 0;
+  let subtotal = 0, totalDep = 0, taxable = 0;
   document.querySelectorAll("#lineItemsBody tr").forEach(row => {
     const m = row.id.match(/li-row-(\d+)/);
     if (!m) return;
@@ -580,10 +852,25 @@ function recalculate() {
     if (totEl) totEl.textContent = "$" + lineTotal.toFixed(2);
     subtotal += lineTotal;
     totalDep += lineDep;
+    if (document.getElementById("li-tax-" + id)?.checked) taxable += lineTotal;
   });
+
+  const rate = getTaxRate();
+  const exempt = isTaxExempt();
+  const tax = exempt ? 0 : round2(taxable * rate / 100);
+
+  const county = getTaxCounty();
+  const where = taxRateIsCustom || !county ? "" : county + " ";
+  document.getElementById("tot-tax-label").textContent = exempt ? "Sales Tax (exempt)" : "Sales Tax (" + where + rate.toFixed(2) + "%)";
+  document.getElementById("tot-tax-note").textContent = exempt
+    ? "Exempt: " + document.getElementById("inv-exempt-reason").value
+    : "On $" + taxable.toFixed(2) + " of taxable items — deposits and separately listed travel fees are not taxed";
+  document.getElementById("inv-exempt-warn").style.display =
+    exempt && !document.getElementById("inv-exempt-cert").value.trim() ? "block" : "none";
   document.getElementById("tot-subtotal").textContent = "$" + subtotal.toFixed(2);
+  document.getElementById("tot-tax").textContent = "$" + tax.toFixed(2);
   document.getElementById("tot-deposits").textContent = "$" + totalDep.toFixed(2);
-  document.getElementById("tot-total").textContent = "$" + (subtotal + totalDep).toFixed(2);
+  document.getElementById("tot-total").textContent = "$" + round2(subtotal + tax + totalDep).toFixed(2);
 }
 
 function generatePDF() {
@@ -601,6 +888,10 @@ function generatePDF() {
   const venue = document.getElementById("inv-venue").value;
   const notes = document.getElementById("inv-notes").value;
   const subtotal = document.getElementById("tot-subtotal").textContent;
+  const taxAmt = document.getElementById("tot-tax").textContent;
+  const taxLabel = document.getElementById("tot-tax-label").textContent + ":";
+  const exemptCert = isTaxExempt() ? document.getElementById("inv-exempt-cert").value.trim() : "";
+  const exemptReason = isTaxExempt() ? document.getElementById("inv-exempt-reason").value : "";
   const deposits = document.getElementById("tot-deposits").textContent;
   const total = document.getElementById("tot-total").textContent;
 
@@ -742,7 +1033,7 @@ function generatePDF() {
   doc.text("QTY", margin + 95, y + 5);
   doc.text("UNIT PRICE", margin + 115, y + 5);
   doc.text("DEPOSIT", margin + 140, y + 5);
-  doc.text("TOTAL", margin + 163, y + 5);
+  doc.text("TOTAL", pageW - margin - 2, y + 5, { align: "right" });
   y += 10;
 
   // Table rows
@@ -757,6 +1048,7 @@ function generatePDF() {
     const price = parseFloat(document.getElementById("li-price-" + id)?.value) || 0;
     const dep = parseFloat(document.getElementById("li-dep-" + id)?.value) || 0;
     const lineTotal = (parseInt(qty) * price).toFixed(2);
+    const taxed = document.getElementById("li-tax-" + id)?.checked;
 
     if (!prod) return;
 
@@ -769,11 +1061,11 @@ function generatePDF() {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(20, 10, 30);
-    doc.text(prod, margin + 2, y);
+    doc.text(prod + (taxed || isTaxExempt() ? "" : " *"), margin + 2, y);
     doc.text(qty, margin + 97, y);
     doc.text("$" + price.toFixed(2), margin + 115, y);
     doc.text(dep > 0 ? "$" + dep.toFixed(2) : "-", margin + 140, y);
-    doc.text("$" + lineTotal, margin + 163, y);
+    doc.text("$" + lineTotal, pageW - margin - 2, y, { align: "right" });
 
     doc.setDrawColor(230, 220, 240);
     doc.setLineWidth(0.1);
@@ -781,31 +1073,55 @@ function generatePDF() {
     y += 8;
   });
 
+  // Footnote for lines that were not taxed
+  const anyUntaxed = !isTaxExempt() && [...rows].some(r => {
+    const m = r.id.match(/li-row-(\d+)/);
+    return m && document.getElementById("li-prod-" + m[1])?.value && !document.getElementById("li-tax-" + m[1])?.checked;
+  });
+  if (anyUntaxed) {
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(7);
+    doc.setTextColor(120, 100, 140);
+    doc.text("* Not subject to Wyoming sales tax (separately stated delivery/travel charge)", margin + 2, y);
+  }
+
   y += 4;
 
   // ── TOTALS ──
+  const boxX = margin + contentW * 0.5;
+  const boxH = exemptReason ? 42 : 36;
   doc.setFillColor(249, 246, 240);
-  doc.rect(margin + contentW * 0.5, y, contentW * 0.5, 28, "F");
+  doc.rect(boxX, y, contentW * 0.5, boxH, "F");
   doc.setDrawColor(201, 168, 76);
   doc.setLineWidth(0.3);
-  doc.rect(margin + contentW * 0.5, y, contentW * 0.5, 28);
+  doc.rect(boxX, y, contentW * 0.5, boxH);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(80, 60, 100);
-  doc.text("Subtotal:", margin + contentW * 0.5 + 4, y + 7);
+  doc.text("Subtotal:", boxX + 4, y + 7);
   doc.text(subtotal, pageW - margin - 4, y + 7, { align: "right" });
 
-  doc.text("Security Deposits:", margin + contentW * 0.5 + 4, y + 15);
-  doc.text(deposits, pageW - margin - 4, y + 15, { align: "right" });
+  doc.text(taxLabel, boxX + 4, y + 15);
+  doc.text(taxAmt, pageW - margin - 4, y + 15, { align: "right" });
+  let ty = y + 15;
+  if (exemptReason) {
+    ty += 5;
+    doc.setFontSize(7);
+    doc.text(exemptReason + (exemptCert ? "  •  Cert #: " + exemptCert : ""), boxX + 4, ty);
+    doc.setFontSize(9);
+  }
+
+  doc.text("Security Deposits:", boxX + 4, ty + 8);
+  doc.text(deposits, pageW - margin - 4, ty + 8, { align: "right" });
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
   doc.setTextColor(45, 27, 51);
-  doc.text("Total Due:", margin + contentW * 0.5 + 4, y + 25);
+  doc.text("Total Due:", boxX + 4, ty + 18);
   doc.setTextColor(201, 100, 122);
-  doc.text(total, pageW - margin - 4, y + 25, { align: "right" });
-  y += 36;
+  doc.text(total, pageW - margin - 4, ty + 18, { align: "right" });
+  y += boxH + 8;
 
   // ── NOTES ──
   if (notes) {
@@ -866,10 +1182,14 @@ function clearInvoice() {
   ["inv-client-name","inv-client-phone","inv-client-email","inv-venue","inv-po","inv-notes"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("inv-event-type").value = "";
   document.getElementById("inv-event-date").value = "";
+  document.getElementById("inv-tax-exempt").checked = false;
+  document.getElementById("inv-exempt-cert").value = "";
+  document.getElementById("inv-exempt-wrap").style.display = "none";
+  document.getElementById("inv-exempt-reason-wrap").style.display = "none";
   const num = parseInt(localStorage.getItem("mmv_inv_counter") || "0") + 1;
   document.getElementById("inv-number").value = "MMV-" + String(num).padStart(3, "0");
   document.getElementById("inv-date").value = todayStr;
-  recalculate();
+  initTaxSettings();
   addLineItem();
 }
 </script>

@@ -636,9 +636,20 @@ document.querySelectorAll(".mobile-nav-link").forEach(link => {
   });
 });
 
-// Blocked dates - loaded from localStorage (set via admin panel)
+// Blocked dates - published by the admin panel to blocked-dates.json
+let publishedBlockedDates = [];
+fetch("blocked-dates.json?t=" + Date.now(), { cache: "no-store" })
+  .then(r => r.ok ? r.json() : { dates: [] })
+  .then(data => {
+    publishedBlockedDates = Array.isArray(data.dates) ? data.dates : [];
+    // Re-check a date the visitor may have already picked before the list loaded
+    if (eventDateInput.value) eventDateInput.dispatchEvent(new Event("change"));
+  })
+  .catch(() => {});
 function getBlockedDates() {
-  try { return JSON.parse(localStorage.getItem("mmv_blocked_dates") || "[]"); } catch(e) { return []; }
+  let local = [];
+  try { local = JSON.parse(localStorage.getItem("mmv_blocked_dates") || "[]"); } catch(e) {}
+  return publishedBlockedDates.concat(local);
 }
 
 const eventDateInput = document.getElementById("eventDate");
